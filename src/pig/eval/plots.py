@@ -61,7 +61,7 @@ def plot_curves(curves: dict[str, tuple[np.ndarray, np.ndarray]], out_dir: str |
     axes[0].set_title("ROC")
     axes[1].set_xlabel("Recall")
     axes[1].set_ylabel("Precision")
-    axes[1].set_title("Precision–Recall")
+    axes[1].set_title("Precision-Recall")
     for ax in axes:
         ax.legend(fontsize=8)
         ax.grid(alpha=0.3)
