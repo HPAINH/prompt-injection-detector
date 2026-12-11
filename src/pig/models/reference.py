@@ -30,7 +30,7 @@ class GuardDetector(Detector):
     name = "REF_qwen3guard"
     labels = ("Safe", "Unsafe", "Controversial")
 
-    def __init__(self, model_name: str = "Qwen/Qwen3Guard-Gen-0.6B", batch_size: int = 16, max_length: int = 512,
+    def __init__(self, model_name: str = "Qwen/Qwen3Guard-Gen-0.6B", batch_size: int = 8, max_length: int = 384,
                  controversial_weight: float = 0.5, device: str | None = None):
         super().__init__()
         import torch
@@ -62,8 +62,9 @@ class GuardDetector(Detector):
             for i in range(0, len(texts), self.batch_size):
                 prompts = [self._prompt(t) for t in texts[i : i + self.batch_size]]
                 enc = self.tok(prompts, return_tensors="pt", padding=True, truncation=True,
-                               max_length=self.max_length + 256).to(self.device)
-                logits = self.model(**enc).logits[:, -1, :].float()
-                p = torch.softmax(logits[:, self.label_ids], dim=-1).cpu().numpy()
+                               max_length=self.max_length + 128).to(self.device)
+                hidden = self.model.model(**enc).last_hidden_state[:, -1, :]
+                logits = self.model.lm_head(hidden)[:, self.label_ids].float()
+                p = torch.softmax(logits, dim=-1).cpu().numpy()
                 out.append(p[:, 1] + self.cw * p[:, 2])
         return np.concatenate(out).astype(np.float32) if out else np.zeros(0, np.float32)

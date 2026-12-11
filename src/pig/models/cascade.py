@@ -39,7 +39,7 @@ class CascadeDetector(Detector):
 
         y = np.asarray(y_val)
         best = None
-        grid = np.linspace(0.0, 1.0, 41)
+        grid = np.unique(np.concatenate([[0.0, 1.0], np.quantile(fast_val, np.linspace(0.0, 1.0, 41))]))
         for lo in grid:
             for hi in grid:
                 if hi <= lo:

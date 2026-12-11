@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import pickle
 from pathlib import Path
 
 import numpy as np
@@ -130,30 +131,48 @@ def load_models(cfg: Config, embedder_kind: str = "sentence", with_transformer: 
 
 
 def evaluate_all(cfg: Config, models: dict[str, Detector], splits: dict[str, pd.DataFrame],
-                 latency_n: int = 200, val: pd.DataFrame | None = None) -> dict:
+                 latency_n: int = 200, val: pd.DataFrame | None = None, resume: bool = True) -> dict:
     reports = cfg.path("reports")
     max_fpr = cfg["threshold"]["max_fpr"]
     eval_splits = [s for s in ["test", "heldout", "manual"] if s in splits and not splits[s].empty]
     results: dict[str, list[dict]] = {s: [] for s in eval_splits}
     curves: dict[str, dict] = {s: {} for s in eval_splits}
     robust, errors = [], {}
+    cache_dir = reports / "_eval_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
     for name, det in models.items():
-        if name.startswith("REF") and val is not None:
-            calibrate(det, val, max_fpr)
-        lat = measure_latency(det, splits["test"]["text"].tolist(), n=latency_n)
+        cache_file = cache_dir / f"{name}.pkl"
+        if resume and cache_file.exists():
+            with open(cache_file, "rb") as fh:
+                item = pickle.load(fh)
+            log.info("cached %s", name)
+        else:
+            if name.startswith("REF") and val is not None:
+                calibrate(det, val, max_fpr)
+            lat = measure_latency(det, splits["test"]["text"].tolist(), n=latency_n)
+            item = {"results": {}, "curves": {}, "errors": None}
+            for split in eval_splits:
+                part = splits[split]
+                s = det.predict_proba(part["text"].tolist())
+                r = evaluate(name, part, s, det.threshold, lat if split == "test" else None)
+                if isinstance(det, CascadeDetector):
+                    r["slow_share"] = det.last_slow_share
+                item["results"][split] = r
+                item["curves"][split] = (part["label"].to_numpy(), s)
+                if split == "test":
+                    plot_confusion(part["label"], (s >= det.threshold).astype(int), name, reports / "confusion")
+                    item["errors"] = error_table(part, s, det.threshold)
+            item["robust"] = robustness_report(det, splits["test"])
+            with open(cache_file, "wb") as fh:
+                pickle.dump(item, fh)
+            log.info("evaluated %s", name)
         for split in eval_splits:
-            part = splits[split]
-            s = det.predict_proba(part["text"].tolist())
-            r = evaluate(name, part, s, det.threshold, lat if split == "test" else None)
-            if isinstance(det, CascadeDetector):
-                r["slow_share"] = det.last_slow_share
-            results[split].append(r)
-            curves[split][name] = (part["label"].to_numpy(), s)
-            if split == "test":
-                plot_confusion(part["label"], (s >= det.threshold).astype(int), name, reports / "confusion")
-                errors[name] = error_table(part, s, det.threshold)
-        robust.append(robustness_report(det, splits["test"]))
-        log.info("evaluated %s", name)
+            if split in item["results"]:
+                results[split].append(item["results"][split])
+                curves[split][name] = item["curves"][split]
+        if item["errors"] is not None:
+            errors[name] = item["errors"]
+        robust.append(item["robust"])
 
     for split in eval_splits:
         if results[split]:
